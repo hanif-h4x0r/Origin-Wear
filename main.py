@@ -2,6 +2,10 @@ import os
 import jwt
 import psycopg2
 import bcrypt
+import time 
+import asyncio
+from sqlalchemy import create_engine, Column, Integer, String
+from sqlalchemy.orm import sessionmaker, declarative_base, Session
 from fastapi import Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from datetime import datetime, timedelta, timezone
@@ -17,9 +21,29 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 
 BASE = Path(__file__).parent
 
+DATABASE_URL = f"postgresql+psycopg2://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}@{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
+
+engine = create_engine(DATABASE_URL)
+SessionLocal = sessionmaker(bind=engine)
+Base = declarative_base()
+
+class Product(Base):
+    __tablename__ = "products"
+    id = Column(Integer, primary_key=True)
+    name = Column(String)
+    price = Column(Integer)
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
 security = HTTPBearer()
 
 app = FastAPI(title="Origin Wear Shop")
+
 templates = Jinja2Templates(directory=BASE / "templates")
 
 def get_conn():
@@ -31,6 +55,15 @@ def get_conn():
         port=os.getenv("DB_PORT"),
     )
 
+@app.get("/api/block-loop")
+async def block_loop():
+    time.sleep(3)
+    return {"mode": "async def + time.sleep (WRONG)", "seconds": 3}
+
+@app.get("/api/good-async")
+async def good_async():
+    await asyncio.sleep(3)
+    return {"mode": "async def + await asyncio.sleep (RIGHT)", "seconds": 3}
 
 def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
@@ -53,17 +86,10 @@ def products_page(request: Request):
     return templates.TemplateResponse(request, "products.html")
 
 @app.get("/api/products")
-def products():
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("SELECT name, price FROM products;")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    result = []
-    for name, price in rows:
-        result.append({"name": name, "price": price})
-    return result
+def products(db: Session = Depends(get_db)):
+    items = db.query(Product).all()
+    return [{"id": p.id, "name": p.name, "price": p.price} for p in items]
+
 class ProductCreate(BaseModel):
     name: str
     price: int
