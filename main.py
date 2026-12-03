@@ -33,6 +33,12 @@ class Product(Base):
     name = Column(String)
     price = Column(Integer)
 
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True)
+    email = Column(String, unique=True, nullable=False)
+    password_hash = Column(String, nullable=False)
+
 def get_db():
     db = SessionLocal()
     try:
@@ -95,101 +101,69 @@ class ProductCreate(BaseModel):
     price: int
 
 @app.post("/api/products", status_code=201)
-def create_product(product: ProductCreate, user_id: int = Depends(get_current_user)):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("INSERT INTO products (name, price) VALUES (%s, %s) RETURNING id;", (product.name, product.price))
-    new_id = cur.fetchone()[0]
-    conn.commit()
-    cur.close()
-    conn.close()
-    return {"id": new_id, "name": product.name, "price": product.price}
+def create_product(product: ProductCreate, db: Session = Depends(get_db), user_id: int = Depends(get_current_user)):
+    new_product = Product(name=product.name, price=product.price)
+    db.add(new_product)
+    db.commit()
+    db.refresh(new_product)
+    return {"id": new_product.id, "name": new_product.name, "price": new_product.price}
 
 @app.get("/api/products/{product_id}")
-def get_product(product_id: int):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("SELECT id, name, price FROM products WHERE id = %s", (product_id,))
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-    if row is None:
+def get_product(product_id: int, db: Session = Depends(get_db)):
+    item = db.query(Product).filter(Product.id == product_id).first()
+    if item is None:
         raise HTTPException(status_code=404, detail="Product not found")
-    return {"id": row[0], "name": row[1], "price": row[2]}
+    return {"id": item.id, "name": item.name, "price": item.price}
+    
 
 @app.delete("/api/products/{product_id}")
-def delete_products(product_id: int, user_id: int = Depends(get_current_user)):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("DELETE FROM products WHERE id = %s RETURNING id;", (product_id,))
-    row = cur.fetchone()
-    conn.commit()
-    cur.close()
-    conn.close()
-    if row is None:
+def delete_products(product_id: int, db: Session = Depends(get_db), user_id: int = Depends(get_current_user)):
+    item = db.query(Product).filter(Product.id == product_id).first()
+    if item is None:
         raise HTTPException(status_code=404, detail="Product not found")
-    return {"message": "Product deleted", "id": product_id}
+    db.delete(item)
+    db.commit()
+    return {"message": "Product deleted"}
 
 @app.put("/api/products/{product_id}")
-def update_product(product_id: int, product: ProductCreate, user_id: int = Depends(get_current_user)):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("UPDATE products SET name = %s, price = %s WHERE id = %s RETURNING id;", (product.name, product.price, product_id))
-    row = cur.fetchone()
-    conn.commit()
-    cur.close()
-    conn.close()
-    if row is None:
+def update_product(product_id: int, product: ProductCreate, db: Session = Depends(get_db), user_id: int = Depends(get_current_user)):
+    item = db.query(Product).filter(Product.id == product_id).first()
+    if item is None:
         raise HTTPException(status_code=404, detail="Product not found")
-    return {"id": product_id, "name": product.name, "price": product.price}
-
+    item.name = product.name
+    item.price = product.price
+    db.commit()
+    db.refresh(item)
+    return {"id": item.id, "name": item.name, "price": item.price}
+    
 class UserCreate(BaseModel):
     email: str
     password: str
 
 @app.post("/api/register", status_code=201)
-def register(user: UserCreate):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("SELECT id FROM users WHERE email = %s;", (user.email,))
-    if cur.fetchone() is not None:
-        cur.close()
-        conn.close()
+def register(user: UserCreate, db: Session = Depends(get_db)):
+    existing = db.query(User).filter(User.email == user.email).first()
+    if existing is not None:
         raise HTTPException(status_code=400, detail="Email already registered")
-    hashed = bcrypt.hashpw(user.password.encode(), bcrypt.gensalt())
-    cur.execute(
-        "INSERT INTO users (email, password_hash) VALUES (%s, %s) RETURNING id;",
-        (user.email, hashed.decode()),
-    )
-    new_id = cur.fetchone()[0]
-    conn.commit()
-    cur.close()
-    conn.close()
-    return {"id": new_id, "email": user.email}
+    hashed = bcrypt.hashpw(user.password.encode(), bcrypt.gensalt()).decode()
+    new_user = User(email=user.email, password_hash=hashed)
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    return {"id": new_user.id, "email": new_user.email}
 
 class UserLogin(BaseModel):
     email: str
     password: str
 
 @app.post("/api/login")
-def login(user: UserLogin):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("SELECT id, password_hash FROM users WHERE email = %s;", (user.email,))
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-    if row is None:
+def login(user: UserLogin, db: Session = Depends(get_db)):
+    db_user = db.query(User).filter(User.email == user.email).first()
+    if db_user is None or not bcrypt.checkpw(user.password.encode(), db_user.password_hash.encode()):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    user_id, password_hash = row
-    if not bcrypt.checkpw(user.password.encode(), password_hash.encode()):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-    token = jwt.encode(
-        {"sub": str(user_id), "exp": datetime.now(timezone.utc) + timedelta(hours=24)},
-        SECRET_KEY,
-        algorithm="HS256",
-    )
+    token = jwt.encode({"sub": str(db_user.id), "exp": datetime.now(timezone.utc) + timedelta(hours=24)}, SECRET_KEY, algorithm="HS256")
     return {"access_token": token, "token_type": "bearer"}
+    
 
 
 
