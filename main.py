@@ -1,6 +1,5 @@
 import os
 import jwt
-import psycopg2
 import bcrypt
 import time 
 import asyncio
@@ -51,15 +50,6 @@ security = HTTPBearer()
 app = FastAPI(title="Origin Wear Shop")
 
 templates = Jinja2Templates(directory=BASE / "templates")
-
-def get_conn():
-    return psycopg2.connect(
-        dbname=os.getenv("DB_NAME"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD"),
-        host=os.getenv("DB_HOST"),
-        port=os.getenv("DB_PORT"),
-    )
 
 @app.get("/api/block-loop")
 async def block_loop():
