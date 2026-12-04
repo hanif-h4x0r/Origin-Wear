@@ -38,6 +38,8 @@ class User(Base):
     email = Column(String, unique=True, nullable=False)
     password_hash = Column(String, nullable=False)
 
+Base.metadata.create_all(bind=engine)
+
 def get_db():
     db = SessionLocal()
     try:
@@ -105,7 +107,6 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Product not found")
     return {"id": item.id, "name": item.name, "price": item.price}
     
-
 @app.delete("/api/products/{product_id}")
 def delete_products(product_id: int, db: Session = Depends(get_db), user_id: int = Depends(get_current_user)):
     item = db.query(Product).filter(Product.id == product_id).first()

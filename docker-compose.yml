@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 123
+      POSTGRES_DB: origin_wear
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: origin_wear
+      DB_USER: postgres
+      DB_PASSWORD: 123
+      SECRET_KEY: 5357f27a77a1d72496768a5faab0518708bb265a77beb7d63c7b85c7dfb63a30
+    depends_on:
+      - db
+
+volumes:
+  pgdata:
